@@ -69,9 +69,18 @@ details[open]>summary .date::after{content:"▴"}
 .fg{margin:0;width:92px}
 .fg img{width:92px;height:92px;object-fit:cover;border-radius:10px;display:block}
 .fg figcaption{font-size:11px;color:var(--sub);line-height:1.3;word-break:break-all}
-.ov{position:fixed;inset:0;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9;padding:16px}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:9;padding:16px;touch-action:none;-webkit-user-select:none;user-select:none}
 .ov img{max-width:100%;max-height:80%;object-fit:contain}
 .ov p{color:#fff;margin:12px 0 0;text-align:center;white-space:pre-wrap}
+.ov-x{position:absolute;top:calc(10px + env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:rgba(255,255,255,.22);color:#fff;font-size:28px;line-height:1;display:flex;align-items:center;justify-content:center}
+.ov-h{position:absolute;bottom:calc(14px + env(safe-area-inset-bottom,0px));left:0;right:0;text-align:center;color:rgba(255,255,255,.55);font-size:12px;margin:0}
+.go{position:relative;cursor:pointer}
+.go::after{content:"›";position:absolute;top:50%;transform:translateY(-50%);color:var(--sub);font-size:22px}
+.card.go{padding-right:34px}.card.go::after{right:14px}
+.tl.go{padding-right:22px}.tl.go::after{right:2px}
+.card.go:active,.tl.go:active{opacity:.7}
+.ov img{-webkit-user-drag:none;-webkit-touch-callout:none;pointer-events:none}
+.back{margin:0 0 12px}
 </style>
 </head>
 <body>
@@ -87,7 +96,8 @@ details[open]>summary .date::after{content:"▴"}
 <datalist id="dl-sym"></datalist>
 <script>
 const KEY='pt-notes-v1',MKEY='pt-notes-meta';
-let entries=[],meta={},tab='log',editing=null,q='',pf='',mo='',lim=20,msg='',note='',db;
+let entries=[],meta={},tab='log',editing=null,q='',pf='',mo='',lim=20,msg='',note='',db,detail=null,bsy=0;
+const openParts=new Set();
 const th=new Map();
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -121,9 +131,26 @@ async function mkPhoto(f,id,keep){const u=URL.createObjectURL(f);try{
  await req('photos','w',s=>s.put(full,id));await req('thumbs','w',s=>s.put({id,t,s:full.size},id));
  th.set(id,{u:URL.createObjectURL(t),s:full.size});return id}finally{URL.revokeObjectURL(u)}}
 async function view(id,cap){const b=await req('photos','r',s=>s.get(id));if(!b){alert('写真が見つかりません');return}
- const u=URL.createObjectURL(b),o=document.createElement('div');o.className='ov';o.innerHTML=`<img src="${u}"><p>${esc(cap)}</p>`;
- o.onclick=()=>{URL.revokeObjectURL(u);o.remove()};document.body.appendChild(o)}
-const bindV=()=>document.querySelectorAll('[data-v]').forEach(el=>el.onclick=()=>view(el.dataset.v,el.dataset.c||''));
+ const u=URL.createObjectURL(b),o=document.createElement('div');o.className='ov';
+ o.innerHTML=`<button class="ov-x" aria-label="閉じる">×</button><img src="${u}" alt="" draggable="false"><p>${esc(cap)}</p><p class="ov-h">タップ・スワイプ・×で閉じる</p>`;
+ const img=o.querySelector('img');let sx=0,sy=0,dx=0,dy=0,drag=false,moved=false,gone=false;
+ const key=ev=>{if(ev.key==='Escape')shut(true)};
+ const rm=()=>{URL.revokeObjectURL(u);o.remove()};
+ /* now=true: すぐ消す（タップ・×）。false: フェードしてから消す（スワイプ。指を離した位置の下の要素に誤タップが届くのを防ぐ） */
+ function shut(now){if(gone)return;gone=true;document.removeEventListener('keydown',key);
+  if(now){rm();return}o.style.transition='opacity .2s';o.style.opacity='0';setTimeout(rm,320)}
+ document.addEventListener('keydown',key);
+ o.querySelector('.ov-x').onclick=ev=>{ev.stopPropagation();shut(true)};
+ o.addEventListener('pointerdown',ev=>{if(ev.target.closest('.ov-x'))return;drag=true;moved=false;sx=ev.clientX;sy=ev.clientY;dx=dy=0;try{o.setPointerCapture(ev.pointerId)}catch(e){}});
+ o.addEventListener('pointermove',ev=>{if(!drag)return;dx=ev.clientX-sx;dy=ev.clientY-sy;
+  if(!moved&&Math.hypot(dx,dy)>10)moved=true;
+  if(moved){img.style.transform=`translate(${dx}px,${dy}px)`;o.style.background=`rgba(0,0,0,${(.92*Math.max(.25,1-Math.hypot(dx,dy)/420)).toFixed(2)})`}});
+ const reset=()=>{img.style.transform='';o.style.background=''};
+ o.addEventListener('pointerup',()=>{if(!drag)return;drag=false;if(Math.hypot(dx,dy)>90)shut(false);else if(moved)reset()});
+ o.addEventListener('pointercancel',()=>{drag=false;reset()});
+ o.addEventListener('click',()=>{if(moved){moved=false;return}shut(true)});
+ document.body.appendChild(o)}
+const bindV=()=>document.querySelectorAll('[data-v]').forEach(el=>el.onclick=ev=>{ev.stopPropagation();view(el.dataset.v,el.dataset.c||'')});
 
 /* ZIP（無圧縮で書き出し／store・deflate両対応で読み込み） */
 const CT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -158,7 +185,7 @@ function head(){
   let w=note?`<div class="warn">${esc(note)}</div>`:'';
   if(entries.length&&(d===null||d>=30))w+=`<div class="warn">⚠️ ${d===null?'まだバックアップを取っていません。':`最後のバックアップから${d}日が経過しています。`}ブラウザのデータが消えると記録と写真が失われます。<br><button class="btn p" data-go="bk">バックアップする</button></div>`;
   $('#top').innerHTML=w;
-  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab='bk';editing=null;render()});
+  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab='bk';editing=null;detail=null;render()});
   $('#dl-part').innerHTML=allParts().map(p=>`<option value="${esc(p)}">`).join('');
   const sy=[...new Set(['痛み','しびれ','可動域制限','こわばり','筋力低下','違和感','腫れ',...entries.flatMap(e=>e.parts.map(p=>p.symptom).filter(Boolean))])];
   $('#dl-sym').innerHTML=sy.map(s=>`<option value="${esc(s)}">`).join('');
@@ -168,6 +195,7 @@ function render(){
   $('#fab').style.display=editing||tab==='bk'?'none':'';
   head();
   if(editing){renderForm();return}
+  if(detail){renderDetail();return}
   ({log:renderLog,part:renderPart,home:renderHome,bk:renderBk})[tab]();
 }
 const card=e=>`<details class="card"><summary><div class="date">${fmt(e.date)}${e.place?`<span class="tag">${esc(e.place)}</span>`:''}</div>${e.parts.length?`<div class="chips">${e.parts.map(p=>`<span class="chip">${chipTxt(p)}</span>`).join('')}</div>`:''}</summary>
@@ -176,9 +204,19 @@ const card=e=>`<details class="card"><summary><div class="date">${fmt(e.date)}${
   ${e.exercises.length?`<div class="h">自宅でやること</div><ul>${e.exercises.map(x=>`<li>${esc(x.text||'（名称なし）')}${x.photos.length?` 📷${x.photos.length}`:''}</li>`).join('')}</ul>`:''}
   <div class="row"><button class="btn" data-edit="${e.id}">編集</button><button class="btn d" data-del="${e.id}">削除</button></div></details>`;
 function renderLog(){
+  /* 検索欄は作り直さない（入力のたびに作り直すとIMEの変換やカーソル位置が壊れるため）。結果部分(#lb)だけ差し替える */
+  $('#view').innerHTML=`<input id="q" placeholder="キーワードで検索" value="${esc(q)}" enterkeyhint="search" autocomplete="off"><div id="lb"></div>`;
+  const qi=$('#q');let comp=false;
+  const upd=()=>{if(q===qi.value)return;q=qi.value;lim=20;logBody()};
+  qi.addEventListener('compositionstart',()=>{comp=true});
+  qi.addEventListener('compositionend',()=>{comp=false;upd()});
+  qi.addEventListener('blur',()=>{comp=false});
+  qi.addEventListener('input',ev=>{if(comp||ev.isComposing)return;upd()});
+  logBody();
+}
+function logBody(){
   const L=sorted(),parts=allParts(),filt=!!(q||pf);let ms=[],i=0,list=L,rest=0;
-  let h=`<input id="q" placeholder="キーワードで検索" value="${esc(q)}">`;
-  h+=parts.length?`<div class="chips" style="margin:12px 0"><button class="chip ${pf?'':'on'}" data-pf="">すべて</button>${parts.map(p=>`<button class="chip ${pf===p?'on':''}" data-pf="${esc(p)}">${esc(p)}</button>`).join('')}</div>`:'<div style="height:12px"></div>';
+  let h=parts.length?`<div class="chips" style="margin:12px 0"><button class="chip ${pf?'':'on'}" data-pf="">すべて</button>${parts.map(p=>`<button class="chip ${pf===p?'on':''}" data-pf="${esc(p)}">${esc(p)}</button>`).join('')}</div>`:'<div style="height:12px"></div>';
   if(filt){list=L.filter(e=>(!pf||e.parts.some(p=>p.part===pf))&&(!q||hay(e).includes(q.toLowerCase())));rest=Math.max(0,list.length-lim);list=list.slice(0,lim)}
   else if(L.length){ms=[...new Set(L.map(e=>e.date.slice(0,7)))];if(!ms.includes(mo))mo=ms[0];i=ms.indexOf(mo);
     h+=`<div class="nav"><button class="btn" id="m-prev" ${i>=ms.length-1?'disabled':''} aria-label="前の月">◀</button><select id="m-sel">${ms.map(m=>`<option value="${m}" ${m===mo?'selected':''}>${ml(m)}（${L.filter(e=>e.date.startsWith(m)).length}件）</option>`).join('')}</select><button class="btn" id="m-next" ${i<=0?'disabled':''} aria-label="次の月">▶</button></div>`;
@@ -186,37 +224,63 @@ function renderLog(){
   if(!list.length)h+=`<div class="empty">${entries.length?'該当する記録がありません':'まだ記録がありません。<br>「＋ 追加」から施術後のフィードバックを残しましょう。'}</div>`;
   let cur='';list.forEach(e=>{if(filt&&e.date.slice(0,7)!==cur){cur=e.date.slice(0,7);h+=`<div class="mh">${ml(cur)}</div>`}h+=card(e)});
   if(rest)h+=`<button class="btn" id="more" style="width:100%">さらに表示（残り${rest}件）</button>`;
-  $('#view').innerHTML=h;
-  const qi=$('#q');qi.oninput=()=>{q=qi.value;lim=20;const p=qi.selectionStart;renderLog();const n=$('#q');n.focus();n.setSelectionRange(p,p)};
-  document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=()=>{pf=b.dataset.pf;lim=20;renderLog()});
-  const go=m=>{mo=m;renderLog();scrollTo(0,0)};
+  $('#lb').innerHTML=h;
+  document.querySelectorAll('[data-pf]').forEach(b=>b.onclick=()=>{pf=b.dataset.pf;lim=20;logBody()});
+  const go=m=>{mo=m;logBody();scrollTo(0,0)};
   if($('#m-sel')){$('#m-sel').onchange=ev=>go(ev.target.value);$('#m-prev').onclick=()=>go(ms[i+1]);$('#m-next').onclick=()=>go(ms[i-1])}
-  if($('#more'))$('#more').onclick=()=>{lim+=20;renderLog()};
+  if($('#more'))$('#more').onclick=()=>{lim+=20;logBody()};
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{editing=JSON.parse(JSON.stringify(entries.find(e=>e.id===b.dataset.edit)));render()});
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('この記録を削除しますか？（紐づく写真も削除されます）'))return;
     try{entries=entries.filter(e=>e.id!==b.dataset.del);await req('entries','w',s=>s.delete(b.dataset.del));await gc()}catch(e){alert('削除できませんでした')}render()});
 }
+/* 一覧の項目から、元の記録の詳細画面を開く／一覧に戻る（スクロール位置も戻す） */
+function openDetail(id){bsy=scrollY;detail=id;render();scrollTo(0,0)}
+function closeDetail(){detail=null;render();scrollTo(0,bsy)}
+function bindOpen(){document.querySelectorAll('[data-open]').forEach(el=>{
+  el.onclick=()=>openDetail(el.dataset.open);
+  el.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();openDetail(el.dataset.open)}}})}
 function renderPart(){
   const m=new Map();
   sorted().forEach(e=>e.parts.forEach(p=>{if(!m.has(p.part))m.set(p.part,[]);m.get(p.part).push({e,p})}));
-  let h='<p class="hint" style="margin:0 0 12px">部位ごとに、いつ・どんな症状で・どんな施術やフィードバックを受けたかを時系列でまとめます。</p>';
+  let h='<p class="hint" style="margin:0 0 12px">部位をタップすると、その部位の履歴が新しい順に開きます。履歴をタップすると、元の記録の全体を確認・編集できます。</p>';
   if(!m.size)h+='<div class="empty">部位タグがついた記録がまだありません。<br>記録の追加時に「部位・症状」を入力してください。</div>';
-  [...m.entries()].sort((a,b)=>b[1].length-a[1].length).forEach(([part,items])=>{
-    h+=`<div class="card"><div class="date">${esc(part)}<span class="tag">${items.length}件</span></div>`;
-    items.forEach(({e,p})=>h+=`<div class="tl"><div style="font-size:13px;font-weight:600">${fmt(e.date)}${p.symptom?`<span class="chip" style="margin-left:6px">${esc(p.symptom)}</span>`:''}</div>${p.detail?`<p class="fb" style="font-size:14px;margin-top:2px;color:var(--sub)">${esc(p.detail)}</p>`:''}${e.feedback?`<p class="fb" style="font-size:14px;margin-top:2px">${esc(e.feedback)}</p>`:''}</div>`);
-    h+='</div>';
+  [...m.entries()].sort((a,b)=>b[1].length-a[1].length||b[1][0].e.date.localeCompare(a[1][0].e.date)).forEach(([part,items])=>{
+    const L=items[0];
+    h+=`<details class="card" data-part="${esc(part)}" ${openParts.has(part)?'open':''}><summary><div class="date">${esc(part)}<span class="tag">${items.length}件</span></div><div class="hint">最新：${fmt(L.e.date)}${L.p.symptom?'（'+esc(L.p.symptom)+'）':''}</div></summary>`;
+    items.forEach(({e,p})=>h+=`<div class="tl go" role="button" tabindex="0" data-open="${e.id}"><div style="font-size:13px;font-weight:600">${fmt(e.date)}${p.symptom?`<span class="chip" style="margin-left:6px">${esc(p.symptom)}</span>`:''}</div>${p.detail?`<p class="fb" style="font-size:14px;margin-top:2px;color:var(--sub)">${esc(p.detail)}</p>`:''}${e.feedback?`<p class="fb" style="font-size:14px;margin-top:2px">${esc(e.feedback)}</p>`:''}</div>`);
+    h+='</details>';
   });
   $('#view').innerHTML=h;
+  document.querySelectorAll('details[data-part]').forEach(d=>d.ontoggle=()=>{d.open?openParts.add(d.dataset.part):openParts.delete(d.dataset.part)});
+  bindOpen();
 }
 function renderHome(){
-  const m=new Map();
-  sorted().forEach(e=>e.exercises.forEach(x=>{const k=x.text||'（名称なし）';if(!m.has(k))m.set(k,{d:e.date,ph:[]});x.photos.forEach(p=>th.has(p.id)&&m.get(k).ph.push(p))}));
-  let h='<p class="hint" style="margin:0 0 12px">これまでの記録から、自宅でやるメニューを新しい順にまとめています（同じ内容は最新の日付のみ。写真は同じメニューのものをまとめて表示）。写真をタップすると拡大します。</p>';
-  if(!m.size)h+='<div class="empty">自宅メニューはまだありません。</div>';
-  else{h+='<div class="card"><ul style="list-style:none;padding:0">';
-    m.forEach((v,k)=>h+=`<li style="padding:8px 0;border-bottom:1px solid var(--line)">${esc(k)}<div class="hint">${fmt(v.d)}に指導</div>${v.ph.length?`<div class="pg">${v.ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</li>`);
-    h+='</ul></div>'}
+  /* 同じ文言のメニューもまとめず、記録ごとに新しい順で並べる */
+  const items=[];
+  sorted().forEach(e=>e.exercises.forEach(x=>items.push({e,x})));
+  let h='<p class="hint" style="margin:0 0 12px">自宅メニューを、指導を受けた記録ごとに新しい順で並べています。タップすると、そのメニューが出た記録の全体を確認・編集できます。写真をタップすると拡大します。</p>';
+  if(!items.length)h+='<div class="empty">自宅メニューはまだありません。</div>';
+  items.forEach(({e,x})=>{
+    const ph=x.photos.filter(p=>th.has(p.id));
+    h+=`<div class="card go" role="button" tabindex="0" data-open="${e.id}"><div class="date">${esc(x.text||'（名称なし）')}</div><div class="hint">${fmt(e.date)}${e.place?' ／ '+esc(e.place):''}</div>${e.parts.length?`<div class="chips">${e.parts.map(p=>`<span class="chip">${chipTxt(p)}</span>`).join('')}</div>`:''}${ph.length?`<div class="pg">${ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</div>`});
+  $('#view').innerHTML=h;bindV();bindOpen();
+}
+function renderDetail(){
+  const e=entries.find(x=>x.id===detail);
+  if(!e){detail=null;render();return}
+  const nm={log:'記録',part:'部位別',home:'自宅メニュー'}[tab]||'一覧';
+  let h=`<div class="back"><button class="btn" id="d-back">‹ ${nm}に戻る</button></div><div class="card"><div class="date">${fmt(e.date)}${e.place?`<span class="tag">${esc(e.place)}</span>`:''}</div>`;
+  if(e.parts.length)h+=`<div class="h">部位・症状</div>`+e.parts.map(p=>`<div style="margin-top:6px"><span class="chip">${chipTxt(p)}</span>${p.detail?`<p class="fb" style="margin-top:4px">${esc(p.detail)}</p>`:''}</div>`).join('');
+  if(e.feedback)h+=`<div class="h">フィードバック・施術内容</div><p class="fb">${esc(e.feedback)}</p>`;
+  if(e.exercises.length)h+=`<div class="h">自宅でやること</div>`+e.exercises.map(x=>{const ph=x.photos.filter(p=>th.has(p.id));
+    return `<div class="tl"><div style="font-weight:600">${esc(x.text||'（名称なし）')}</div>${ph.length?`<div class="pg">${ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</div>`}).join('');
+  h+=`<div class="row"><button class="btn p" id="d-edit">編集</button><button class="btn d" id="d-del">削除</button></div></div>`;
   $('#view').innerHTML=h;bindV();
+  $('#d-back').onclick=closeDetail;
+  $('#d-edit').onclick=()=>{editing=JSON.parse(JSON.stringify(e));render()};
+  $('#d-del').onclick=async()=>{if(!confirm('この記録を削除しますか？（紐づく写真も削除されます）'))return;
+    try{entries=entries.filter(x=>x.id!==e.id);await req('entries','w',s=>s.delete(e.id));await gc()}catch(err){alert('削除できませんでした')}
+    closeDetail()};
 }
 function markBackup(){meta.last=new Date().toISOString();saveMeta()}
 async function exportZip(){
@@ -306,11 +370,13 @@ function renderForm(){
     if(!o.feedback&&!o.exercises.length&&!o.parts.length){alert('部位・フィードバック・自宅メニューのいずれかは入力してください');return}
     o.updatedAt=new Date().toISOString();
     try{await put(o)}catch(err){alert('保存できませんでした。端末の空き容量を確認してください。');return}
-    await gc();mo=o.date.slice(0,7);q='';pf='';editing=null;tab='log';render();
+    await gc();editing=null;
+    if(detail){render();scrollTo(0,0);return}
+    mo=o.date.slice(0,7);q='';pf='';tab='log';render();
   };
 }
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;editing=null;msg='';note='';gc();render()});
-$('#fab').onclick=()=>{editing={id:uid(),date:today(),place:'',feedback:'',parts:[],exercises:[],createdAt:Date.now(),updatedAt:''};render()};
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;editing=null;detail=null;msg='';note='';gc();render()});
+$('#fab').onclick=()=>{detail=null;editing={id:uid(),date:today(),place:'',feedback:'',parts:[],exercises:[],createdAt:Date.now(),updatedAt:''};render()};
 
 (async()=>{
   try{db=await new Promise((ok,ng)=>{const r=indexedDB.open('rehab-notes',1);r.onupgradeneeded=()=>['entries','photos','thumbs','meta'].forEach(s=>r.result.createObjectStore(s));r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)});
