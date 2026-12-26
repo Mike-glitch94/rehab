@@ -23,7 +23,10 @@ body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"
 main{max-width:640px;margin:0 auto;padding:16px 16px 96px}
 h1{font-size:20px;margin:8px 0 2px}
 .last{font-size:12px;color:var(--sub);margin:0 0 12px}
-.tabs{display:flex;gap:4px;background:var(--line);padding:4px;border-radius:12px;margin-bottom:12px}
+/* タブは常に上部に固定（スクロールしても切り替えられるように）。::beforeでステータスバー部分も塗りつぶし、下の内容が透けないようにする */
+.tabw{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);margin:0 -16px 12px;padding:6px 16px 6px}
+.tabw::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:env(safe-area-inset-top,0px);background:var(--bg)}
+.tabs{display:flex;gap:4px;background:var(--line);padding:4px;border-radius:12px}
 .tabs button{flex:1;border:0;background:transparent;color:var(--sub);padding:9px 2px;border-radius:9px;font-size:13px;font-weight:600}
 .tabs button.on{background:var(--card);color:var(--text)}
 input,textarea,select{width:100%;font:inherit;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
@@ -81,13 +84,16 @@ details[open]>summary .date::after{content:"▴"}
 .card.go:active,.tl.go:active{opacity:.7}
 .ov img{-webkit-user-drag:none;-webkit-touch-callout:none;pointer-events:none}
 .back{margin:0 0 12px}
+.star{border:0;background:transparent;color:var(--sub);font-size:22px;line-height:1;padding:4px 8px 4px 0;vertical-align:-2px;cursor:pointer}
+.star.on{color:#e0a100}
+.prow .star{padding:0 4px}
 </style>
 </head>
 <body>
 <main>
 <h1>🌿 リハビリノート</h1>
 <p class="last" id="last"></p>
-<div class="tabs"><button data-tab="log">記録</button><button data-tab="part">部位別</button><button data-tab="home">自宅メニュー</button><button data-tab="bk">バックアップ</button></div>
+<div class="tabw"><div class="tabs"><button data-tab="log">記録</button><button data-tab="part">部位別</button><button data-tab="home">自宅メニュー</button><button data-tab="bk">バックアップ</button></div></div>
 <div id="top"></div>
 <div id="view"></div>
 </main>
@@ -96,7 +102,7 @@ details[open]>summary .date::after{content:"▴"}
 <datalist id="dl-sym"></datalist>
 <script>
 const KEY='pt-notes-v1',MKEY='pt-notes-meta';
-let entries=[],meta={},tab='log',editing=null,q='',pf='',mo='',lim=20,msg='',note='',db,detail=null,bsy=0;
+let entries=[],meta={},tab='log',editing=null,q='',pf='',mo='',lim=20,msg='',note='',db,detail=null,bsy=0,hf=false,edSnap='';
 const openParts=new Set();
 const th=new Map();
 const $=s=>document.querySelector(s);
@@ -107,9 +113,22 @@ const ml=m=>m.slice(0,4)+'年'+(+m.slice(5,7))+'月';
 const uid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c=='x'?r:r&3|8).toString(16)});
 const norm=e=>({id:String(e.id||uid()),date:e.date||today(),place:e.place||'',feedback:e.feedback||'',
  parts:(Array.isArray(e.parts)?e.parts:[]).filter(p=>p&&p.part).map(p=>({part:p.part,symptom:p.symptom||'',detail:p.detail||''})),
- exercises:(Array.isArray(e.exercises)?e.exercises:[]).map(x=>typeof x==='string'?{text:x.trim(),photos:[]}:{text:String(x&&x.text||'').trim(),photos:(Array.isArray(x&&x.photos)?x.photos:[]).filter(p=>p&&p.id).map(p=>({id:String(p.id),caption:p.caption||''}))}).filter(x=>x.text||x.photos.length),
+ exercises:(Array.isArray(e.exercises)?e.exercises:[]).map(x=>typeof x==='string'?{text:x.trim(),photos:[],fav:false}:{text:String(x&&x.text||'').trim(),photos:(Array.isArray(x&&x.photos)?x.photos:[]).filter(p=>p&&p.id).map(p=>({id:String(p.id),caption:p.caption||''})),fav:!!(x&&x.fav)}).filter(x=>x.text||x.photos.length),
  createdAt:e.createdAt||(+e.id>1e12?+e.id:0),updatedAt:e.updatedAt||''});
-const sig=e=>JSON.stringify([e.date,e.place,e.feedback,e.parts.map(p=>[p.part,p.symptom,p.detail]),e.exercises.map(x=>[x.text,x.photos.map(p=>[p.id,p.caption])])]);
+const sig=e=>JSON.stringify([e.date,e.place,e.feedback,e.parts.map(p=>[p.part,p.symptom,p.detail]),e.exercises.map(x=>[x.text,x.photos.map(p=>[p.id,p.caption]),x.fav?1:0])]);
+/* 編集中の未保存変更の判定用（空の入力欄は無視して比べる） */
+const clean=e=>JSON.stringify({...e,parts:e.parts.filter(p=>p.part||p.symptom||p.detail),exercises:e.exercises.filter(x=>x.text||x.photos.length)});
+function startEdit(o){editing=o;edSnap=clean(o)}
+/* 編集中なら、未保存の変更があるときだけ確認する。離れてよければtrue */
+function leaveEdit(){if(!editing)return true;try{sync()}catch(e){}
+  if(clean(editing)!==edSnap&&!confirm('保存していない変更があります。破棄しますか？'))return false;
+  editing=null;return true}
+const starBtn=(id,i,on)=>`<button class="star${on?' on':''}" data-fav="${id}:${i}" aria-label="${on?'お気に入りから外す':'お気に入りに追加'}" aria-pressed="${on}">${on?'★':'☆'}</button>`;
+async function toggleFav(id,i){const c=entries.find(e=>e.id===id);if(!c||!c.exercises[i])return;
+  const n=JSON.parse(JSON.stringify(c));n.exercises[i].fav=!n.exercises[i].fav;n.updatedAt=new Date().toISOString();
+  try{await put(n)}catch(e){alert('保存できませんでした');return}
+  const y=scrollY;render();scrollTo(0,y)}
+const bindFav=()=>document.querySelectorAll('[data-fav]').forEach(b=>{b.onclick=ev=>{ev.stopPropagation();const[id,i]=b.dataset.fav.split(':');toggleFav(id,+i)};b.onkeydown=ev=>ev.stopPropagation()});
 const sorted=()=>[...entries].sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt-a.createdAt);
 const allParts=()=>[...new Set(entries.flatMap(e=>e.parts.map(p=>p.part)))];
 const daysSince=()=>meta.last?Math.floor((Date.now()-new Date(meta.last).getTime())/864e5):null;
@@ -183,9 +202,10 @@ function head(){
   const d=daysSince();
   $('#last').textContent=d===null?'最終バックアップ：未実施':`最終バックアップ：${new Date(meta.last).toLocaleDateString('ja-JP')}（${d===0?'今日':d+'日前'}）`;
   let w=note?`<div class="warn">${esc(note)}</div>`:'';
-  if(entries.length&&(d===null||d>=30))w+=`<div class="warn">⚠️ ${d===null?'まだバックアップを取っていません。':`最後のバックアップから${d}日が経過しています。`}ブラウザのデータが消えると記録と写真が失われます。<br><button class="btn p" data-go="bk">バックアップする</button></div>`;
+  if(entries.length&&(d===null||d>=30))w+=`<div class="warn">⚠️ ${d===null?'まだバックアップを取っていません。':`最後のバックアップから${d}日が経過しています。`}ブラウザのデータが消えると記録と写真が失われます。${tab==='bk'&&!editing&&!detail?'下の「ZIPで保存」から保存してください。':'<br><button class="btn p" data-go="bk">バックアップ画面へ</button>'}</div>`;
   $('#top').innerHTML=w;
-  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{tab='bk';editing=null;detail=null;render()});
+  /* このボタンはバックアップ画面へ移動するだけ（保存はバックアップ画面の「ZIPで保存」で行う） */
+  document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>goTab('bk'));
   $('#dl-part').innerHTML=allParts().map(p=>`<option value="${esc(p)}">`).join('');
   const sy=[...new Set(['痛み','しびれ','可動域制限','こわばり','筋力低下','違和感','腫れ',...entries.flatMap(e=>e.parts.map(p=>p.symptom).filter(Boolean))])];
   $('#dl-sym').innerHTML=sy.map(s=>`<option value="${esc(s)}">`).join('');
@@ -201,20 +221,25 @@ function render(){
 const card=e=>`<details class="card"><summary><div class="date">${fmt(e.date)}${e.place?`<span class="tag">${esc(e.place)}</span>`:''}</div>${e.parts.length?`<div class="chips">${e.parts.map(p=>`<span class="chip">${chipTxt(p)}</span>`).join('')}</div>`:''}</summary>
   ${e.feedback?`<div class="h">フィードバック</div><p class="fb">${esc(e.feedback)}</p>`:''}
   ${e.parts.filter(p=>p.detail).map(p=>`<div class="h">${chipTxt(p)} の詳細</div><p class="fb">${esc(p.detail)}</p>`).join('')}
-  ${e.exercises.length?`<div class="h">自宅でやること</div><ul>${e.exercises.map(x=>`<li>${esc(x.text||'（名称なし）')}${x.photos.length?` 📷${x.photos.length}`:''}</li>`).join('')}</ul>`:''}
+  ${e.exercises.length?`<div class="h">自宅でやること</div><ul>${e.exercises.map(x=>`<li>${x.fav?'★ ':''}${esc(x.text||'（名称なし）')}${x.photos.length?` 📷${x.photos.length}`:''}</li>`).join('')}</ul>`:''}
   <div class="row"><button class="btn" data-edit="${e.id}">編集</button><button class="btn d" data-del="${e.id}">削除</button></div></details>`;
 function renderLog(){
   /* 検索欄は作り直さない（入力のたびに作り直すとIMEの変換やカーソル位置が壊れるため）。結果部分(#lb)だけ差し替える */
   $('#view').innerHTML=`<input id="q" placeholder="キーワードで検索" value="${esc(q)}" enterkeyhint="search" autocomplete="off"><div id="lb"></div>`;
-  const qi=$('#q');let comp=false;
-  const upd=()=>{if(q===qi.value)return;q=qi.value;lim=20;logBody()};
-  qi.addEventListener('compositionstart',()=>{comp=true});
-  qi.addEventListener('compositionend',()=>{comp=false;upd()});
-  qi.addEventListener('blur',()=>{comp=false});
-  qi.addEventListener('input',ev=>{if(comp||ev.isComposing)return;upd()});
+  /* ver4：日本語の変換中も待たずに絞り込む（iPhoneでは変換確定の合図が来ないことがあり、ver3では絞り込みが走らなかった）。
+     検索欄自体は作り直さないので、変換中に結果を更新しても入力は壊れない。入力のたびに少し待ってから反映する */
+  const qi=$('#q');let t=0;
+  const upd=()=>{clearTimeout(t);if(!document.body.contains(qi)||q===qi.value)return;q=qi.value;lim=20;logBody()};
+  const later=()=>{clearTimeout(t);t=setTimeout(upd,200)};
+  qi.addEventListener('input',later);
+  qi.addEventListener('compositionend',later);
+  qi.addEventListener('change',upd);
+  qi.addEventListener('blur',upd);
+  qi.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.isComposing&&ev.keyCode!==229){ev.preventDefault();upd();qi.blur()}});
   logBody();
 }
 function logBody(){
+  if(!$('#lb'))return;
   const L=sorted(),parts=allParts(),filt=!!(q||pf);let ms=[],i=0,list=L,rest=0;
   let h=parts.length?`<div class="chips" style="margin:12px 0"><button class="chip ${pf?'':'on'}" data-pf="">すべて</button>${parts.map(p=>`<button class="chip ${pf===p?'on':''}" data-pf="${esc(p)}">${esc(p)}</button>`).join('')}</div>`:'<div style="height:12px"></div>';
   if(filt){list=L.filter(e=>(!pf||e.parts.some(p=>p.part===pf))&&(!q||hay(e).includes(q.toLowerCase())));rest=Math.max(0,list.length-lim);list=list.slice(0,lim)}
@@ -229,7 +254,7 @@ function logBody(){
   const go=m=>{mo=m;logBody();scrollTo(0,0)};
   if($('#m-sel')){$('#m-sel').onchange=ev=>go(ev.target.value);$('#m-prev').onclick=()=>go(ms[i+1]);$('#m-next').onclick=()=>go(ms[i-1])}
   if($('#more'))$('#more').onclick=()=>{lim+=20;logBody()};
-  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{editing=JSON.parse(JSON.stringify(entries.find(e=>e.id===b.dataset.edit)));render()});
+  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{startEdit(JSON.parse(JSON.stringify(entries.find(e=>e.id===b.dataset.edit))));render();scrollTo(0,0)});
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('この記録を削除しますか？（紐づく写真も削除されます）'))return;
     try{entries=entries.filter(e=>e.id!==b.dataset.del);await req('entries','w',s=>s.delete(b.dataset.del));await gc()}catch(e){alert('削除できませんでした')}render()});
 }
@@ -238,7 +263,7 @@ function openDetail(id){bsy=scrollY;detail=id;render();scrollTo(0,0)}
 function closeDetail(){detail=null;render();scrollTo(0,bsy)}
 function bindOpen(){document.querySelectorAll('[data-open]').forEach(el=>{
   el.onclick=()=>openDetail(el.dataset.open);
-  el.onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();openDetail(el.dataset.open)}}})}
+  el.onkeydown=ev=>{if(ev.target!==el)return;if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();openDetail(el.dataset.open)}}})}
 function renderPart(){
   const m=new Map();
   sorted().forEach(e=>e.parts.forEach(p=>{if(!m.has(p.part))m.set(p.part,[]);m.get(p.part).push({e,p})}));
@@ -256,14 +281,18 @@ function renderPart(){
 }
 function renderHome(){
   /* 同じ文言のメニューもまとめず、記録ごとに新しい順で並べる */
-  const items=[];
-  sorted().forEach(e=>e.exercises.forEach(x=>items.push({e,x})));
-  let h='<p class="hint" style="margin:0 0 12px">自宅メニューを、指導を受けた記録ごとに新しい順で並べています。タップすると、そのメニューが出た記録の全体を確認・編集できます。写真をタップすると拡大します。</p>';
-  if(!items.length)h+='<div class="empty">自宅メニューはまだありません。</div>';
-  items.forEach(({e,x})=>{
+  const all=[];
+  sorted().forEach(e=>e.exercises.forEach((x,i)=>all.push({e,x,i})));
+  const nf=all.filter(o=>o.x.fav).length,items=hf?all.filter(o=>o.x.fav):all;
+  let h='<p class="hint" style="margin:0 0 12px">自宅メニューを、指導を受けた記録ごとに新しい順で並べています。☆をタップするとお気に入りに追加できます。項目をタップすると、そのメニューが出た記録の全体を確認・編集できます。</p>';
+  if(all.length)h+=`<div class="chips" style="margin:0 0 12px"><button class="chip ${hf?'':'on'}" data-hf="0">すべて（${all.length}）</button><button class="chip ${hf?'on':''}" data-hf="1">★お気に入り（${nf}）</button></div>`;
+  if(!all.length)h+='<div class="empty">自宅メニューはまだありません。</div>';
+  else if(!items.length)h+='<div class="empty">お気に入りの自宅メニューはまだありません。<br>各メニューの☆をタップすると追加できます。</div>';
+  items.forEach(({e,x,i})=>{
     const ph=x.photos.filter(p=>th.has(p.id));
-    h+=`<div class="card go" role="button" tabindex="0" data-open="${e.id}"><div class="date">${esc(x.text||'（名称なし）')}</div><div class="hint">${fmt(e.date)}${e.place?' ／ '+esc(e.place):''}</div>${e.parts.length?`<div class="chips">${e.parts.map(p=>`<span class="chip">${chipTxt(p)}</span>`).join('')}</div>`:''}${ph.length?`<div class="pg">${ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</div>`});
-  $('#view').innerHTML=h;bindV();bindOpen();
+    h+=`<div class="card go" role="button" tabindex="0" data-open="${e.id}"><div class="date">${starBtn(e.id,i,x.fav)}${esc(x.text||'（名称なし）')}</div><div class="hint">${fmt(e.date)}${e.place?' ／ '+esc(e.place):''}</div>${e.parts.length?`<div class="chips">${e.parts.map(p=>`<span class="chip">${chipTxt(p)}</span>`).join('')}</div>`:''}${ph.length?`<div class="pg">${ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</div>`});
+  $('#view').innerHTML=h;bindV();bindOpen();bindFav();
+  document.querySelectorAll('[data-hf]').forEach(b=>b.onclick=()=>{hf=b.dataset.hf==='1';renderHome();scrollTo(0,0)});
 }
 function renderDetail(){
   const e=entries.find(x=>x.id===detail);
@@ -272,19 +301,19 @@ function renderDetail(){
   let h=`<div class="back"><button class="btn" id="d-back">‹ ${nm}に戻る</button></div><div class="card"><div class="date">${fmt(e.date)}${e.place?`<span class="tag">${esc(e.place)}</span>`:''}</div>`;
   if(e.parts.length)h+=`<div class="h">部位・症状</div>`+e.parts.map(p=>`<div style="margin-top:6px"><span class="chip">${chipTxt(p)}</span>${p.detail?`<p class="fb" style="margin-top:4px">${esc(p.detail)}</p>`:''}</div>`).join('');
   if(e.feedback)h+=`<div class="h">フィードバック・施術内容</div><p class="fb">${esc(e.feedback)}</p>`;
-  if(e.exercises.length)h+=`<div class="h">自宅でやること</div>`+e.exercises.map(x=>{const ph=x.photos.filter(p=>th.has(p.id));
-    return `<div class="tl"><div style="font-weight:600">${esc(x.text||'（名称なし）')}</div>${ph.length?`<div class="pg">${ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</div>`}).join('');
+  if(e.exercises.length)h+=`<div class="h">自宅でやること</div>`+e.exercises.map((x,i)=>{const ph=x.photos.filter(p=>th.has(p.id));
+    return `<div class="tl"><div style="font-weight:600">${starBtn(e.id,i,x.fav)}${esc(x.text||'（名称なし）')}</div>${ph.length?`<div class="pg">${ph.map(p=>`<figure class="fg"><img src="${th.get(p.id).u}" data-v="${p.id}" data-c="${esc(p.caption)}">${p.caption?`<figcaption>${esc(p.caption)}</figcaption>`:''}</figure>`).join('')}</div>`:''}</div>`}).join('');
   h+=`<div class="row"><button class="btn p" id="d-edit">編集</button><button class="btn d" id="d-del">削除</button></div></div>`;
-  $('#view').innerHTML=h;bindV();
+  $('#view').innerHTML=h;bindV();bindFav();
   $('#d-back').onclick=closeDetail;
-  $('#d-edit').onclick=()=>{editing=JSON.parse(JSON.stringify(e));render()};
+  $('#d-edit').onclick=()=>{startEdit(JSON.parse(JSON.stringify(e)));render();scrollTo(0,0)};
   $('#d-del').onclick=async()=>{if(!confirm('この記録を削除しますか？（紐づく写真も削除されます）'))return;
     try{entries=entries.filter(x=>x.id!==e.id);await req('entries','w',s=>s.delete(e.id));await gc()}catch(err){alert('削除できませんでした')}
     closeDetail()};
 }
 function markBackup(){meta.last=new Date().toISOString();saveMeta()}
 async function exportZip(){
-  const files=[{name:'backup.json',blob:new Blob([JSON.stringify({app:'pt-notes',version:3,exportedAt:new Date().toISOString(),entries},null,1)],{type:'application/json'})}];
+  const files=[{name:'backup.json',blob:new Blob([JSON.stringify({app:'pt-notes',version:4,exportedAt:new Date().toISOString(),entries},null,1)],{type:'application/json'})}];
   const ids=[...new Set(entries.flatMap(e=>e.exercises.flatMap(x=>x.photos.map(p=>p.id))))];
   for(const id of ids){const b=await req('photos','r',s=>s.get(id));if(b)files.push({name:`photos/${id}.jpg`,blob:b})}
   return zip(files)}
@@ -317,11 +346,11 @@ function renderBk(){
   <p class="hint">記録 ${entries.length} 件・写真 ${th.size} 枚（約${mb}MB）をZIPファイルにまとめて保存します。月に1回を目安にどうぞ。</p>
   <div class="row"><button class="btn p" id="b-save">ZIPで保存</button></div><p class="hint" id="b-msg">${esc(msg)}</p></div>
   <div class="card"><div class="date">バックアップから復元</div>
-  <p class="hint">ver2のZIPと、旧バージョンのJSONを読み込めます。同じIDの記録がある場合は、確認画面が出ます。</p>
+  <p class="hint">このアプリで保存したZIP（ver2以降）と、ver1のJSONを読み込めます。同じIDの記録がある場合は、確認画面が出ます。</p>
   <label>ファイルを選ぶ</label><input type="file" id="i-file" accept=".zip,.json,application/zip,application/json">
   <label>または旧バックアップのテキストを貼り付け</label><textarea id="i-txt" placeholder="{ ... }"></textarea>
   <div class="row"><button class="btn" id="i-go">読み込む</button></div><div id="imp"></div></div>
-  ${legacy?`<div class="card"><div class="date">旧データの削除</div><p class="hint">以前の保存形式のデータが端末に残っています。ver2で記録が表示されることを確認したら削除できます。</p><div class="row"><button class="btn d" id="b-old">旧データを削除</button></div></div>`:''}`;
+  ${legacy?`<div class="card"><div class="date">旧データの削除</div><p class="hint">以前の保存形式（ver1）のデータが端末に残っています。今の画面で記録が表示されることを確認したら削除できます。</p><div class="row"><button class="btn d" id="b-old">旧データを削除</button></div></div>`:''}`;
   $('#b-save').onclick=async()=>{const fn=`rehab-notes-${today().replace(/-/g,'')}.zip`,m=$('#b-msg');m.textContent='作成中…';let z;
     try{z=await exportZip();await dl.save(fn,z);markBackup();msg='保存しました。'}
     catch(e){if(e&&e.code==='gesture'){m.innerHTML='ZIPができました。<button class="btn p" id="b-save2">保存する</button>';
@@ -331,17 +360,17 @@ function renderBk(){
   const run=async src=>{$('#b-msg').textContent='読み込み中…';try{showImp(prep(await parseFile(src)));$('#b-msg').textContent=''}catch(e){$('#b-msg').textContent='';alert('読み込めませんでした。バックアップの形式を確認してください。')}};
   $('#i-go').onclick=()=>{const t=$('#i-txt').value.trim();if(t)run(new Blob([t]));else alert('テキストを貼り付けるか、ファイルを選んでください')};
   $('#i-file').onchange=ev=>{const f=ev.target.files[0];if(f)run(f)};
-  if(legacy)$('#b-old').onclick=()=>{if(confirm('旧データを削除します。ver2で記録が表示されていることを確認しましたか？')){localStorage.removeItem(KEY);localStorage.removeItem(MKEY);render()}};
+  if(legacy)$('#b-old').onclick=()=>{if(confirm('旧データを削除します。今の画面で記録が表示されていることを確認しましたか？')){localStorage.removeItem(KEY);localStorage.removeItem(MKEY);render()}};
 }
 function sync(){
   const e=editing;e.date=$('#f-date').value||today();e.place=$('#f-place').value.trim();e.feedback=$('#f-fb').value.trim();
   e.parts=[...document.querySelectorAll('.pb:not(.ex)')].map(b=>({part:b.querySelector('input').value.trim(),symptom:b.querySelectorAll('input')[1].value.trim(),detail:b.querySelector('textarea').value.trim()}));
-  e.exercises=[...document.querySelectorAll('.ex')].map((b,i)=>({text:b.querySelector('input').value.trim(),photos:((e.exercises[i]||{photos:[]}).photos).map((p,j)=>({id:p.id,caption:b.querySelectorAll('.cap')[j].value.trim()}))}));
+  e.exercises=[...document.querySelectorAll('.ex')].map((b,i)=>({text:b.querySelector('input').value.trim(),fav:!!(e.exercises[i]&&e.exercises[i].fav),photos:((e.exercises[i]||{photos:[]}).photos).map((p,j)=>({id:p.id,caption:b.querySelectorAll('.cap')[j].value.trim()}))}));
 }
 function renderForm(){
   const e=editing;
   const ps=(e.parts.length?e.parts:[{part:'',symptom:'',detail:''}]).map((p,i)=>`<div class="pb"><div class="prow"><input list="dl-part" placeholder="部位（例：右肩）" value="${esc(p.part)}"><button class="x" data-rm="${i}" aria-label="削除">×</button></div><input list="dl-sym" placeholder="症状（例：痛み）" value="${esc(p.symptom)}"><textarea placeholder="詳細（例：腕を上げると肩の前側が引っかかる）">${esc(p.detail)}</textarea></div>`).join('');
-  const xs=(e.exercises.length?e.exercises:[{text:'',photos:[]}]).map((x,i)=>`<div class="pb ex"><div class="prow"><input placeholder="メニュー（例：肩甲骨寄せ 10回×3セット）" value="${esc(x.text)}"><button class="x" data-rmx="${i}" aria-label="削除">×</button></div>${x.photos.map((p,j)=>`<div class="pi">${th.has(p.id)?`<img src="${th.get(p.id).u}" data-v="${p.id}">`:'<div style="width:56px"></div>'}<input class="cap" placeholder="触る場所・コツ" value="${esc(p.caption)}"><button class="x" data-rmp="${i}.${j}" aria-label="写真を削除">×</button></div>`).join('')}<label class="btn" style="display:inline-block;margin:8px 0 0">📷 写真を追加<input type="file" accept="image/*" multiple hidden data-addp="${i}"></label></div>`).join('');
+  const xs=(e.exercises.length?e.exercises:[{text:'',photos:[],fav:false}]).map((x,i)=>`<div class="pb ex"><div class="prow"><button class="star${x.fav?' on':''}" data-favx="${i}" aria-label="お気に入り" aria-pressed="${!!x.fav}">${x.fav?'★':'☆'}</button><input placeholder="メニュー（例：肩甲骨寄せ 10回×3セット）" value="${esc(x.text)}"><button class="x" data-rmx="${i}" aria-label="削除">×</button></div>${x.photos.map((p,j)=>`<div class="pi">${th.has(p.id)?`<img src="${th.get(p.id).u}" data-v="${p.id}">`:'<div style="width:56px"></div>'}<input class="cap" placeholder="触る場所・コツ" value="${esc(p.caption)}"><button class="x" data-rmp="${i}.${j}" aria-label="写真を削除">×</button></div>`).join('')}<label class="btn" style="display:inline-block;margin:8px 0 0">📷 写真を追加<input type="file" accept="image/*" multiple hidden data-addp="${i}"></label></div>`).join('');
   $('#view').innerHTML=`<div class="card"><div class="date">${entries.some(x=>x.id===e.id)?'記録を編集':'新しい記録'}</div>
   <label>日付</label><input type="date" id="f-date" value="${esc(e.date)}">
   <label>担当・場所（任意）</label><input id="f-place" placeholder="例：〇〇整骨院 / 田中先生" value="${esc(e.place)}">
@@ -354,13 +383,14 @@ function renderForm(){
   <div class="row"><button class="btn p" id="f-save">保存</button><button class="btn" id="f-cancel">キャンセル</button></div></div>`;
   bindV();
   $('#f-addp').onclick=()=>{sync();editing.parts.push({part:'',symptom:'',detail:''});renderForm()};
-  $('#f-addx').onclick=()=>{sync();editing.exercises.push({text:'',photos:[]});renderForm()};
+  $('#f-addx').onclick=()=>{sync();editing.exercises.push({text:'',photos:[],fav:false});renderForm()};
+  document.querySelectorAll('[data-favx]').forEach(b=>b.onclick=()=>{sync();const i=+b.dataset.favx;if(!editing.exercises[i])editing.exercises[i]={text:'',photos:[],fav:false};editing.exercises[i].fav=!editing.exercises[i].fav;renderForm()});
   document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{sync();editing.parts.splice(+b.dataset.rm,1);renderForm()});
   document.querySelectorAll('[data-rmx]').forEach(b=>b.onclick=()=>{sync();editing.exercises.splice(+b.dataset.rmx,1);renderForm()});
   document.querySelectorAll('[data-rmp]').forEach(b=>b.onclick=()=>{sync();const[i,j]=b.dataset.rmp.split('.').map(Number);editing.exercises[i].photos.splice(j,1);renderForm()});
   document.querySelectorAll('[data-addp]').forEach(inp=>inp.onchange=async()=>{
     const i=+inp.dataset.addp,fs=[...inp.files];if(!fs.length)return;sync();
-    if(!editing.exercises[i])editing.exercises[i]={text:'',photos:[]};
+    if(!editing.exercises[i])editing.exercises[i]={text:'',photos:[],fav:false};
     let bad=0;for(let k=0;k<fs.length;k++){$('#ph-st').textContent=`写真を処理中…（${k+1}/${fs.length}）`;
       try{const id=await mkPhoto(fs[k]);if(!editing)return;editing.exercises[i].photos.push({id,caption:''})}catch(err){bad++}}
     if(!editing)return;renderForm();if(bad)alert(`${bad}枚の写真を読み込めませんでした。`)});
@@ -375,8 +405,10 @@ function renderForm(){
     mo=o.date.slice(0,7);q='';pf='';tab='log';render();
   };
 }
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;editing=null;detail=null;msg='';note='';gc();render()});
-$('#fab').onclick=()=>{detail=null;editing={id:uid(),date:today(),place:'',feedback:'',parts:[],exercises:[],createdAt:Date.now(),updatedAt:''};render()};
+/* タブ切り替え：編集中は未保存の確認をし、新しいタブは先頭から表示する */
+function goTab(t){if(!leaveEdit())return;tab=t;detail=null;msg='';note='';gc();render();scrollTo(0,0)}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>goTab(b.dataset.tab));
+$('#fab').onclick=()=>{detail=null;startEdit({id:uid(),date:today(),place:'',feedback:'',parts:[],exercises:[],createdAt:Date.now(),updatedAt:''});render();scrollTo(0,0)};
 
 (async()=>{
   try{db=await new Promise((ok,ng)=>{const r=indexedDB.open('rehab-notes',1);r.onupgradeneeded=()=>['entries','photos','thumbs','meta'].forEach(s=>r.result.createObjectStore(s));r.onsuccess=()=>ok(r.result);r.onerror=()=>ng(r.error)});
